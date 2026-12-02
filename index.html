@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <title>嘉義縣消防局 第二大隊水上分隊 業務面板 (雲端版)</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚒</text></svg>">
   <!-- Tailwind CSS CDN -->
@@ -889,6 +892,12 @@
       }
     ];
 
+    // Storage Keys & Sync State
+    const STORAGE_ITEMS_KEY = "shuishang_portal_items";
+    const STORAGE_REMOTE_SNAPSHOT_KEY = "shuishang_portal_remote_snapshot";
+    const REMOTE_SYNC_INTERVAL_MS = 30 * 1000;
+    let lastRemoteCheckAt = 0;
+
     // App State
     let items = [];
     let currentCategory = "全部";
@@ -900,6 +909,17 @@
       initClock();
       await loadInitialData();
       renderAll();
+    });
+
+    // Auto-check for updated data.json when mobile browser tab returns to foreground
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastRemoteCheckAt < REMOTE_SYNC_INTERVAL_MS) return;
+
+      const itemModal = document.getElementById("itemModal");
+      if (itemModal && !itemModal.classList.contains("hidden")) return;
+
+      await syncRemoteDataIfChanged();
     });
 
     // Real-time ROC Clock
@@ -925,28 +945,88 @@
       setInterval(update, 1000);
     }
 
-    // Load Data: LocalStorage > data.json > Embedded Fallback
-    async function loadInitialData() {
-      const localData = localStorage.getItem("shuishang_portal_items");
-      if (localData) {
-        try {
-          items = JSON.parse(localData);
-          return;
-        } catch (e) {
-          console.warn("Failed to parse local storage data:", e);
+    // Fetch latest data.json bypassing browser/CDN cache
+    async function fetchRemoteDataJson() {
+      lastRemoteCheckAt = Date.now();
+      const res = await fetch(`./data.json?v=${Date.now()}`, {
+        cache: "no-store",
+        headers: {
+          "Cache-Control": "no-cache",
+          "Pragma": "no-cache"
         }
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+      const data = await res.json();
+      if (!Array.isArray(data)) {
+        throw new Error("Invalid data.json format: expected array");
+      }
+      return {
+        items: data,
+        snapshot: JSON.stringify(data)
+      };
+    }
 
-      // Try fetching data.json
+    function applyRemoteData(remote) {
+      items = remote.items;
+      saveToLocalStorage();
+      localStorage.setItem(STORAGE_REMOTE_SNAPSHOT_KEY, remote.snapshot);
+    }
+
+    // Silently apply remote data.json if it changed since last sync
+    async function syncRemoteDataIfChanged() {
       try {
-        const res = await fetch("./data.json");
-        if (res.ok) {
-          items = await res.json();
-          saveToLocalStorage();
-          return;
+        const remote = await fetchRemoteDataJson();
+        const savedSnapshot = localStorage.getItem(STORAGE_REMOTE_SNAPSHOT_KEY);
+        if (remote.snapshot !== savedSnapshot) {
+          applyRemoteData(remote);
+          renderAll();
+          showToast("偵測到業務資料更新，已自動同步最新版！", "success");
         }
       } catch (err) {
-        console.warn("Could not fetch data.json directly, using embedded seed data:", err);
+        console.warn("Background data.json check skipped:", err);
+      }
+    }
+
+    // Load Data: Fresh data.json (when changed) > LocalStorage (offline/drafts) > Embedded Fallback
+    async function loadInitialData() {
+      const localData = localStorage.getItem(STORAGE_ITEMS_KEY);
+      const savedSnapshot = localStorage.getItem(STORAGE_REMOTE_SNAPSHOT_KEY);
+
+      try {
+        const remote = await fetchRemoteDataJson();
+        if (remote.snapshot !== savedSnapshot || !localData) {
+          applyRemoteData(remote);
+          return;
+        }
+
+        try {
+          const parsedLocal = JSON.parse(localData);
+          if (Array.isArray(parsedLocal)) {
+            items = parsedLocal;
+            return;
+          }
+        } catch (e) {
+          console.warn("Failed to parse local storage data, using remote data.json:", e);
+        }
+
+        applyRemoteData(remote);
+        return;
+      } catch (err) {
+        console.warn("Could not fetch data.json directly, falling back to cache/seed:", err);
+      }
+
+      if (localData) {
+        try {
+          const parsedLocal = JSON.parse(localData);
+          if (Array.isArray(parsedLocal)) {
+            items = parsedLocal;
+            return;
+          }
+        } catch (e) {
+          console.warn("Failed to parse cached local storage data:", e);
+        }
       }
 
       // Use embedded seed data
@@ -955,7 +1035,7 @@
     }
 
     function saveToLocalStorage() {
-      localStorage.setItem("shuishang_portal_items", JSON.stringify(items));
+      localStorage.setItem(STORAGE_ITEMS_KEY, JSON.stringify(items));
     }
 
     // Tab Switching
