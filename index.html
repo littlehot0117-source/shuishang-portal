@@ -79,17 +79,18 @@
                 <span class="text-xs tracking-wider uppercase px-2 py-0.5 rounded bg-red-600 font-bold text-white shadow-sm">嘉義縣消防局</span>
                 <span class="text-xs text-amber-300 font-bold">第二大隊</span>
               </div>
-              <h1 class="text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2">
-                水上分隊業務面板
-                <span class="text-xs font-normal px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> 雲端在線
-                </span>
+              <h1 class="text-lg sm:text-xl md:text-2xl font-black tracking-tight text-white flex items-center gap-2 whitespace-nowrap">
+                <span>水上分隊業務面板</span>
+                <button type="button" onclick="manualSyncNow()" id="cloudStatusBadge" title="點擊立即重新同步雲端資料" class="text-[11px] sm:text-xs font-normal px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-emerald-500/30 transition">
+                  <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span id="cloudStatusText">雲端在線</span>
+                </button>
               </h1>
             </div>
           </div>
           
           <!-- Mobile action button -->
-          <div class="md:hidden flex items-center gap-1.5">
+          <div class="md:hidden flex items-center gap-1.5 shrink-0">
             <a href="https://drive.google.com/drive/folders/1wRHAU_RGbo_IlvTzUOl5pzH90IC8VaKO?usp=drive_link" target="_blank" rel="noopener noreferrer" title="開啟分隊 Google 雲端上傳硬碟" class="bg-emerald-600 hover:bg-emerald-700 text-white p-2 rounded-lg text-sm font-semibold shadow">
               <i class="fa-brands fa-google-drive"></i>
             </a>
@@ -100,7 +101,7 @@
         </div>
 
         <!-- Clock & Controls -->
-        <div class="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-end flex-wrap sm:flex-nowrap">
+        <div class="hidden md:flex items-center gap-2.5 w-full md:w-auto justify-end flex-nowrap">
           <div class="hidden lg:flex flex-col text-right">
             <div id="liveClockDate" class="text-xs text-slate-300 font-medium">載入時間中...</div>
             <div id="liveClockTime" class="text-lg font-bold font-mono text-amber-400 tracking-wider">00:00:00</div>
@@ -111,15 +112,14 @@
              target="_blank" 
              rel="noopener noreferrer" 
              title="開啟水上分隊共用 Google 雲端硬碟（提供同仁上傳檔案）" 
-             class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 shadow transition transform active:scale-95">
+             class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 shadow transition transform active:scale-95 whitespace-nowrap">
             <i class="fa-brands fa-google-drive text-base text-white"></i>
-            <span class="hidden sm:inline">同仁雲端上傳區</span>
-            <span class="sm:hidden">上傳硬碟</span>
+            <span>同仁雲端上傳區</span>
             <i class="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-75"></i>
           </a>
 
           <!-- Add Item Button (Desktop) -->
-          <button onclick="openModal()" class="hidden md:flex items-center gap-1.5 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-700 hover:to-amber-700 text-white font-bold px-3.5 py-2 rounded-lg shadow-md hover:shadow-red-600/30 transition transform active:scale-95 text-xs lg:text-sm">
+          <button onclick="openModal()" class="flex items-center gap-1.5 bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-700 hover:to-amber-700 text-white font-bold px-3.5 py-2 rounded-lg shadow-md hover:shadow-red-600/30 transition transform active:scale-95 text-xs lg:text-sm whitespace-nowrap">
             <i class="fa-solid fa-circle-plus text-base"></i>
             <span>承辦人新增業務</span>
           </button>
@@ -641,6 +641,13 @@
 
   <!-- ==================== FRONTEND JAVASCRIPT ==================== -->
   <script>
+    // =========================================================================
+    // 【重要設定】Google 試算表 Apps Script 網頁應用程式網址
+    // 請將部署完成的網址 (結尾為 /exec) 貼入下方引號內即可啟用全員即時同步
+    // 範例：const GAS_API_URL = "https://script.google.com/macros/s/AKfycb.../exec";
+    // =========================================================================
+    const GAS_API_URL = "https://script.google.com/macros/s/AKfycbwq3fd3dDGecwZ4myISPt7B_rNbucmAn9CfhDDtXCMKAB4B_BxaFwtcExaaMBXroXUFgA/exec";
+
     // Embedded Default Data Fallback (17 Authentic Items)
     const DEFAULT_SEED_DATA = [
       {
@@ -895,6 +902,7 @@
     // Storage Keys & Sync State
     const STORAGE_ITEMS_KEY = "shuishang_portal_items";
     const STORAGE_REMOTE_SNAPSHOT_KEY = "shuishang_portal_remote_snapshot";
+    const STORAGE_GAS_SEEDED_KEY = "shuishang_portal_gas_seeded";
     const REMOTE_SYNC_INTERVAL_MS = 30 * 1000;
     let lastRemoteCheckAt = 0;
 
@@ -904,6 +912,21 @@
     let currentType = "全部";
     let searchQuery = "";
 
+    function isGasConfigured() {
+      return typeof GAS_API_URL === "string" && GAS_API_URL.trim().startsWith("https://script.google.com/");
+    }
+
+    function setCloudStatus(text, isOnline = true) {
+      const textEl = document.getElementById("cloudStatusText");
+      const badgeEl = document.getElementById("cloudStatusBadge");
+      if (textEl) textEl.innerText = text;
+      if (badgeEl) {
+        badgeEl.className = isOnline
+          ? "text-[11px] sm:text-xs font-normal px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-emerald-500/30 transition"
+          : "text-[11px] sm:text-xs font-normal px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-amber-500/30 transition";
+      }
+    }
+
     // Initialization
     window.addEventListener("DOMContentLoaded", async () => {
       initClock();
@@ -911,7 +934,7 @@
       renderAll();
     });
 
-    // Auto-check for updated data.json when mobile browser tab returns to foreground
+    // Auto-check for updates when mobile browser tab returns to foreground
     document.addEventListener("visibilitychange", async () => {
       if (document.visibilityState !== "visible") return;
       if (Date.now() - lastRemoteCheckAt < REMOTE_SYNC_INTERVAL_MS) return;
@@ -919,7 +942,7 @@
       const itemModal = document.getElementById("itemModal");
       if (itemModal && !itemModal.classList.contains("hidden")) return;
 
-      await syncRemoteDataIfChanged();
+      await syncRemoteDataIfChanged(false);
     });
 
     // Real-time ROC Clock
@@ -945,9 +968,26 @@
       setInterval(update, 1000);
     }
 
-    // Fetch latest data.json bypassing browser/CDN cache
-    async function fetchRemoteDataJson() {
+    // Fetch latest data from Google Sheets API or static data.json
+    async function fetchRemoteData() {
       lastRemoteCheckAt = Date.now();
+
+      if (isGasConfigured()) {
+        const res = await fetch(`${GAS_API_URL.trim()}?action=list&t=${Date.now()}`);
+        if (!res.ok) {
+          throw new Error(`GAS HTTP ${res.status}`);
+        }
+        const json = await res.json();
+        if (!json || !json.ok || !Array.isArray(json.items)) {
+          throw new Error((json && json.error) || "Invalid GAS response");
+        }
+        return {
+          source: "gas",
+          items: json.items,
+          snapshot: JSON.stringify(json.items)
+        };
+      }
+
       const res = await fetch(`./data.json?v=${Date.now()}`, {
         cache: "no-store",
         headers: {
@@ -963,9 +1003,28 @@
         throw new Error("Invalid data.json format: expected array");
       }
       return {
+        source: "json",
         items: data,
         snapshot: JSON.stringify(data)
       };
+    }
+
+    async function postToGas(payload) {
+      const res = await fetch(GAS_API_URL.trim(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/plain;charset=utf-8"
+        },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        throw new Error(`GAS HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      if (!json || !json.ok || !Array.isArray(json.items)) {
+        throw new Error((json && json.error) || "雲端寫入失敗");
+      }
+      return json;
     }
 
     function applyRemoteData(remote) {
@@ -974,28 +1033,83 @@
       localStorage.setItem(STORAGE_REMOTE_SNAPSHOT_KEY, remote.snapshot);
     }
 
-    // Silently apply remote data.json if it changed since last sync
-    async function syncRemoteDataIfChanged() {
+    // Manual sync trigger when user taps the cloud status badge
+    async function manualSyncNow() {
+      setCloudStatus("同步中...", true);
+      const updated = await syncRemoteDataIfChanged(true);
+      if (!updated && isGasConfigured()) {
+        setCloudStatus("雲端即時同步", true);
+      } else if (!updated) {
+        setCloudStatus("雲端在線", true);
+      }
+    }
+
+    // Silently apply remote updates if changed since last sync
+    async function syncRemoteDataIfChanged(showNoChangeToast = false) {
       try {
-        const remote = await fetchRemoteDataJson();
+        const remote = await fetchRemoteData();
         const savedSnapshot = localStorage.getItem(STORAGE_REMOTE_SNAPSHOT_KEY);
+        setCloudStatus(remote.source === "gas" ? "雲端即時同步" : "雲端在線", true);
+
         if (remote.snapshot !== savedSnapshot) {
           applyRemoteData(remote);
           renderAll();
           showToast("偵測到業務資料更新，已自動同步最新版！", "success");
+          return true;
         }
+        if (showNoChangeToast) {
+          showToast("目前已是最新業務資料", "info");
+        }
+        return false;
       } catch (err) {
-        console.warn("Background data.json check skipped:", err);
+        console.warn("Background sync skipped:", err);
+        setCloudStatus("離線快取", false);
+        if (showNoChangeToast) {
+          showToast("暫時無法連線至雲端，顯示本機快取資料", "error");
+        }
+        return false;
       }
     }
 
-    // Load Data: Fresh data.json (when changed) > LocalStorage (offline/drafts) > Embedded Fallback
+    // Load Data: GAS Cloud Sheet (if configured) / Fresh data.json > LocalStorage > Embedded Fallback
     async function loadInitialData() {
       const localData = localStorage.getItem(STORAGE_ITEMS_KEY);
       const savedSnapshot = localStorage.getItem(STORAGE_REMOTE_SNAPSHOT_KEY);
 
       try {
-        const remote = await fetchRemoteDataJson();
+        const remote = await fetchRemoteData();
+        setCloudStatus(remote.source === "gas" ? "雲端即時同步" : "雲端在線", true);
+
+        if (remote.source === "gas") {
+          // One-time helper: if Google Sheet is empty and this browser already has local items, offer to upload them
+          if (remote.items.length === 0 && localData && !localStorage.getItem(STORAGE_GAS_SEEDED_KEY)) {
+            try {
+              const parsedLocal = JSON.parse(localData);
+              if (Array.isArray(parsedLocal) && parsedLocal.length > 0) {
+                localStorage.setItem(STORAGE_GAS_SEEDED_KEY, "1");
+                if (confirm(`偵測到您的 Google 試算表目前為空白，是否將本機目前的 ${parsedLocal.length} 筆業務資料自動匯入雲端試算表？`)) {
+                  const seeded = await postToGas({ action: "seedIfEmpty", items: parsedLocal });
+                  applyRemoteData({
+                    source: "gas",
+                    items: seeded.items,
+                    snapshot: JSON.stringify(seeded.items)
+                  });
+                  showToast("已成功將現有資料匯入 Google 試算表！", "success");
+                  return;
+                }
+              }
+            } catch (seedErr) {
+              console.warn("Auto-seed to GAS skipped or failed:", seedErr);
+            }
+          }
+
+          if (remote.items.length > 0) {
+            localStorage.setItem(STORAGE_GAS_SEEDED_KEY, "1");
+          }
+          applyRemoteData(remote);
+          return;
+        }
+
         if (remote.snapshot !== savedSnapshot || !localData) {
           applyRemoteData(remote);
           return;
@@ -1014,7 +1128,8 @@
         applyRemoteData(remote);
         return;
       } catch (err) {
-        console.warn("Could not fetch data.json directly, falling back to cache/seed:", err);
+        console.warn("Could not fetch remote data directly, falling back to cache/seed:", err);
+        setCloudStatus("離線快取", false);
       }
 
       if (localData) {
@@ -1403,7 +1518,7 @@
 
     // Edit Item
     function editItem(id) {
-      const item = items.find(i => i.id === id);
+      const item = items.find(i => Number(i.id) === Number(id));
       if (!item) return;
 
       openModal(true);
@@ -1445,7 +1560,7 @@
     }
 
     // Form Submit
-    function handleFormSubmit(e) {
+    async function handleFormSubmit(e) {
       e.preventDefault();
       const editId = document.getElementById("editItemId").value;
       const todayStr = new Date().toISOString().split("T")[0];
@@ -1472,6 +1587,42 @@
         updated_at: todayStr
       };
 
+      if (isGasConfigured()) {
+        const submitBtn = document.getElementById("submitBtn");
+        const submitBtnText = document.getElementById("submitBtnText");
+        const originalText = submitBtnText.innerText;
+        submitBtn.disabled = true;
+        submitBtn.classList.add("opacity-60", "cursor-not-allowed");
+        submitBtnText.innerText = "雲端同步中...";
+
+        try {
+          if (editId) {
+            itemData.id = parseInt(editId);
+          }
+          const result = await postToGas({
+            action: editId ? "update" : "create",
+            item: itemData
+          });
+          applyRemoteData({
+            source: "gas",
+            items: result.items,
+            snapshot: JSON.stringify(result.items)
+          });
+          setCloudStatus("雲端即時同步", true);
+          closeModal();
+          renderAll();
+          showToast(editId ? "已更新並同步至全分隊雲端！" : "已發布並同步至全分隊雲端！", "success");
+        } catch (err) {
+          console.error("GAS submit failed:", err);
+          showToast("雲端儲存失敗：" + (err.message || "請檢查網路連線"), "error");
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.classList.remove("opacity-60", "cursor-not-allowed");
+          submitBtnText.innerText = originalText;
+        }
+        return;
+      }
+
       if (editId) {
         // Update
         const idx = items.findIndex(i => i.id === parseInt(editId));
@@ -1494,15 +1645,37 @@
     }
 
     // Delete Item
-    function deleteItem(id) {
-      const item = items.find(i => i.id === id);
+    async function deleteItem(id) {
+      const item = items.find(i => Number(i.id) === Number(id));
       if (!item) return;
 
       if (!confirm(`確定要刪除「${item.title}」嗎？`)) {
         return;
       }
 
-      items = items.filter(i => i.id !== id);
+      if (isGasConfigured()) {
+        try {
+          showToast("正在從雲端刪除...", "info");
+          const result = await postToGas({
+            action: "delete",
+            id: Number(id)
+          });
+          applyRemoteData({
+            source: "gas",
+            items: result.items,
+            snapshot: JSON.stringify(result.items)
+          });
+          setCloudStatus("雲端即時同步", true);
+          renderAll();
+          showToast("已從全分隊雲端刪除該業務項目", "success");
+        } catch (err) {
+          console.error("GAS delete failed:", err);
+          showToast("雲端刪除失敗：" + (err.message || "請檢查網路連線"), "error");
+        }
+        return;
+      }
+
+      items = items.filter(i => Number(i.id) !== Number(id));
       saveToLocalStorage();
       showToast("已刪除該業務項目", "success");
       renderAll();
